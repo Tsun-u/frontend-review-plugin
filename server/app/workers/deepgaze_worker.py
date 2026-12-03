@@ -4,11 +4,18 @@ import numpy as np
 import torch
 from matplotlib import cm
 from PIL import Image
+from scipy.ndimage import zoom
+from scipy.special import logsumexp
 
+from app.config import settings
 from app.models import CtaDetection, DeepgazeWorkerOutput, FixationPoint
 from app.storage import put_asset
 
+# DeepGaze IIE 在 MIT1003 上訓練，影像長邊多為 1024px，推論前把截圖縮到這個尺度
+MODEL_INPUT_LONG_SIDE = 1024
+
 _model = None
+_centerbias_template = None
 
 
 def _get_model():
@@ -17,6 +24,20 @@ def _get_model():
         from deepgaze_pytorch import DeepGazeIIE
         _model = DeepGazeIIE(pretrained=True).eval()
     return _model
+
+
+def _get_centerbias_template() -> np.ndarray:
+    global _centerbias_template
+    if _centerbias_template is None:
+        _centerbias_template = np.load(settings.deepgaze_centerbias)
+    return _centerbias_template
+
+
+def _centerbias_for(h: int, w: int) -> np.ndarray:
+    """官方 MIT1003 中央偏好 log density，縮放到 h×w 後重新正規化。"""
+    template = _get_centerbias_template()
+    centerbias = zoom(template, (h / template.shape[0], w / template.shape[1]), order=0, mode="nearest")
+    return centerbias - logsumexp(centerbias)
 
 
 async def run_deepgaze(
@@ -49,17 +70,24 @@ async def run_deepgaze(
 
 
 def _predict_saliency(img_arr: np.ndarray) -> np.ndarray:
+    """回傳與 img_arr 同尺寸、總和為 1 的 saliency。"""
     model = _get_model()
     h, w = img_arr.shape[:2]
-    img_tensor = torch.from_numpy(img_arr).permute(2, 0, 1).unsqueeze(0).float() / 255.0
+    scale = min(1.0, MODEL_INPUT_LONG_SIDE / max(h, w))
+    in_w, in_h = round(w * scale), round(h * scale)
+    model_input = np.array(Image.fromarray(img_arr).resize((in_w, in_h), Image.LANCZOS)) if scale < 1.0 else img_arr
 
-    centerbias = torch.zeros(1, h, w)
+    img_tensor = torch.from_numpy(model_input).permute(2, 0, 1).unsqueeze(0).float() / 255.0
+    centerbias = torch.from_numpy(_centerbias_for(in_h, in_w)).unsqueeze(0).float()
 
     with torch.no_grad():
         log_density = model(img_tensor, centerbias)
 
-    saliency = torch.softmax(log_density.flatten(), dim=0).reshape(log_density.shape[-2:])
-    return saliency.numpy()
+    saliency = torch.softmax(log_density.flatten(), dim=0).reshape(log_density.shape[-2:]).numpy()
+    if saliency.shape != (h, w):
+        saliency = np.array(Image.fromarray(saliency).resize((w, h), Image.BILINEAR))
+        saliency = saliency / saliency.sum()
+    return saliency
 
 
 def _extract_top_fixations(saliency: np.ndarray, n: int = 10) -> list[dict]:

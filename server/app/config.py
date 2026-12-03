@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     asset_ttl_days: int = 30
     log_level: str = "INFO"
     deepgaze_checkpoint: str = "/app/deepgaze_checkpoints/DeepGazeIIE.pth"
+    deepgaze_centerbias: str = "/app/deepgaze_checkpoints/centerbias_mit1003.npy"
 
 
 settings = Settings()

@@ -14,6 +14,9 @@ RUN pip install --no-cache-dir .[dev]
 RUN pip install --no-cache-dir einops ftfy regex
 RUN pip install --no-cache-dir git+https://github.com/openai/CLIP.git
 RUN pip install --no-cache-dir git+https://github.com/matthias-k/DeepGaze.git
+RUN mkdir -p /app/deepgaze_checkpoints \
+    && curl -fsSL -o /app/deepgaze_checkpoints/centerbias_mit1003.npy \
+       https://github.com/matthias-k/DeepGaze/releases/download/v1.0.0/centerbias_mit1003.npy
 
 RUN pip install --no-cache-dir transformers ckip-transformers scikit-learn joblib pandas openpyxl odfpy opencc-python-reimplemented requests
 
